@@ -1,14 +1,16 @@
-# 🤖 Reddit Automation - Auto-publication intelligente
+# 🤖 Reddit Automation
 
-Système d'automatisation pour publier sur Reddit à partir des questions de la FAQ dynamique.
+Système d'automatisation intelligent qui surveille Reddit et répond automatiquement aux questions pertinentes sur l'audition et les appareils auditifs.
+
+> **Note** : Ce projet est en développement actif. L'accès à l'API Reddit nécessite une approbation préalable.
 
 ## 🎯 Fonctionnalités
 
-- ✅ Surveillance automatique de la FAQ dynamique
-- ✅ Filtrage intelligent des questions pertinentes
-- ✅ Génération de réponses naturelles avec Claude API
-- ✅ Publication automatique sur Reddit avec délai réaliste
-- ✅ Évite le spam et les shadowbans
+- ✅ **Surveillance intelligente** : Surveille automatiquement les subreddits configurés
+- ✅ **Détection de questions pertinentes** : Identifie les posts/commentaires sur l'audition
+- ✅ **Réponses automatiques** : Génère des réponses naturelles avec Claude API
+- ✅ **Anti-spam intégré** : Délais réalistes, pas de doublons, respect des règles Reddit
+- ✅ **Karma building** : Participe naturellement à d'autres discussions
 
 ## 🚀 Installation
 
@@ -19,36 +21,34 @@ npm install
 ## ⚙️ Configuration
 
 1. Copiez `.env.example` vers `.env`
-2. Remplissez les variables d'environnement :
-   - `DATABASE_URL` : URL de la base de données PostgreSQL (site principal)
-   - `ANTHROPIC_API_KEY` : Clé API Claude
-   - `REDDIT_*` : Identifiants Reddit API
-   - `MAIN_SITE_URL` : URL du site principal
+2. Configurez les variables d'environnement (voir `.env.example`)
 
 ## 📋 Utilisation
 
-### Mode développement
 ```bash
+# Développement
 npm run dev
-```
 
-### Mode production
-```bash
+# Production
 npm run build
 npm start
 ```
 
 ## 🔧 Architecture
 
-- `lib/faq-monitor.ts` : Surveillance de la FAQ
-- `lib/claude-generator.ts` : Génération de réponses avec Claude
-- `lib/reddit-poster.ts` : Publication sur Reddit
-- `app/api/cron/route.ts` : Endpoint cron pour l'automatisation
-- `app/dashboard/page.tsx` : Dashboard de monitoring
+- `lib/reddit-monitor.ts` - Surveillance des subreddits
+- `lib/reddit-responder.ts` - Génération et envoi de réponses
+- `lib/karma-builder.ts` - Construction de karma
+- `lib/claude-generator.ts` - Génération avec Claude API
+- `lib/scheduler.ts` - Planification (cron)
 
-## 📝 Notes
+## ⚠️ Important
 
-- Les posts sont espacés de 2h minimum pour éviter le spam
-- Seules les questions contenant les mots-clés configurés sont traitées
-- Les réponses sont générées de manière naturelle et conversationnelle
+- Respecte les règles Reddit (pas de spam)
+- Délai minimum entre réponses : 3h
+- Utilise un compte Reddit dédié
+- Nécessite une approbation Reddit pour l'API
 
+## 📝 License
+
+MIT

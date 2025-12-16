@@ -4,7 +4,15 @@ import { FAQEntry } from './faq-monitor'
 
 let redditClient: snoowrap | null = null
 
-function getRedditClient(): snoowrap {
+// Mode test : si true, on simule les posts au lieu de vraiment poster
+const TEST_MODE = process.env.REDDIT_TEST_MODE === 'true' || !process.env.REDDIT_CLIENT_ID
+
+export function getRedditClient(): snoowrap | null {
+  if (TEST_MODE) {
+    console.log('⚠️ Mode TEST activé - Reddit ne sera pas utilisé')
+    return null
+  }
+
   if (!redditClient) {
     if (!process.env.REDDIT_CLIENT_ID || !process.env.REDDIT_CLIENT_SECRET || 
         !process.env.REDDIT_USERNAME || !process.env.REDDIT_PASSWORD) {
@@ -37,8 +45,21 @@ export async function postRedditComment(
   postTitle: string,
   commentText: string
 ): Promise<PostResult> {
+  if (TEST_MODE) {
+    console.log('🧪 [TEST MODE] Post simulé:')
+    console.log(`   Subreddit: ${subreddit}`)
+    console.log(`   Titre: ${postTitle}`)
+    console.log(`   Contenu: ${commentText.substring(0, 100)}...`)
+    return {
+      success: true,
+      postId: 'test_' + Date.now(),
+      url: 'https://reddit.com/r/test/test_post',
+    }
+  }
+
   try {
     const r = getRedditClient()
+    if (!r) throw new Error('Reddit client not available')
     
     // Nettoyer le nom du subreddit (enlever r/ si présent)
     const subredditName = subreddit.replace(/^r\//, '')
@@ -70,8 +91,20 @@ export async function replyToRedditComment(
   commentId: string,
   replyText: string
 ): Promise<PostResult> {
+  if (TEST_MODE) {
+    console.log('🧪 [TEST MODE] Réponse simulée:')
+    console.log(`   Comment ID: ${commentId}`)
+    console.log(`   Réponse: ${replyText.substring(0, 100)}...`)
+    return {
+      success: true,
+      postId: 'test_reply_' + Date.now(),
+      url: 'https://reddit.com/r/test/test_reply',
+    }
+  }
+
   try {
     const r = getRedditClient()
+    if (!r) throw new Error('Reddit client not available')
     const comment = r.getComment(commentId)
     const reply = await comment.reply(replyText)
     
@@ -128,4 +161,3 @@ export function getConfiguredSubreddits(): string[] {
   const subreddits = process.env.REDDIT_SUBREDDITS || 'r/france'
   return subreddits.split(',').map(s => s.trim())
 }
-

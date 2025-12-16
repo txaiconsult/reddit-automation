@@ -28,6 +28,9 @@ yarn-error.log*
 .env*.local
 .env
 
+# database (ne pas commiter les infos de connexion)
+*.sql
+
 # vercel
 .vercel
 

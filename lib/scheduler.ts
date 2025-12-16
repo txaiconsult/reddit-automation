@@ -1,6 +1,9 @@
 import cron from 'node-cron'
 import { getRelevantUnpostedQuestions } from './faq-monitor'
 import { processAndPostFAQ, getConfiguredSubreddits } from './reddit-poster'
+import { getNewPosts, getRecentComments, isRelevantContent, hasAlreadyReplied } from './reddit-monitor'
+import { respondToPost, respondToComment } from './reddit-responder'
+import { buildKarma } from './karma-builder'
 import { query } from './db'
 
 let lastProcessedDate: Date | null = null
@@ -52,6 +55,117 @@ async function processFAQQuestion(faq: any, subreddit: string): Promise<boolean>
 }
 
 /**
+ * Surveille Reddit et répond aux questions pertinentes
+ */
+async function monitorAndRespond() {
+  try {
+    console.log('🔍 Surveillance Reddit en cours...')
+    const subreddits = getConfiguredSubreddits()
+    
+    // Vérifier le délai minimum entre réponses
+    const delayMinutes = parseInt(process.env.RESPONSE_DELAY_MINUTES || '180') // 3h par défaut
+    const lastResponse = await query(
+      `SELECT responded_at FROM reddit_responses 
+       ORDER BY responded_at DESC LIMIT 1`
+    ).catch(() => ({ rows: [] }))
+    
+    if (lastResponse.rows.length > 0) {
+      const lastResponseDate = new Date(lastResponse.rows[0].responded_at)
+      const now = new Date()
+      const minutesSinceLastResponse = (now.getTime() - lastResponseDate.getTime()) / 1000 / 60
+      
+      if (minutesSinceLastResponse < delayMinutes) {
+        console.log(`⏳ Délai non respecté (${Math.round(minutesSinceLastResponse)}/${delayMinutes} min)`)
+        return false
+      }
+    }
+    
+    // Parcourir les subreddits
+    for (const subreddit of subreddits) {
+      console.log(`📡 Surveillance de ${subreddit}...`)
+      
+      // Récupérer les nouveaux posts
+      const posts = await getNewPosts(subreddit, 25)
+      console.log(`📋 ${posts.length} posts récupérés`)
+      
+      for (const post of posts) {
+        // Vérifier si pertinent
+        const text = `${post.title} ${post.selftext}`.toLowerCase()
+        if (!isRelevantContent(text)) {
+          continue
+        }
+        
+        // Vérifier si déjà répondu
+        if (await hasAlreadyReplied(post.id)) {
+          continue
+        }
+        
+        // Vérifier que le post n'est pas trop vieux (max 24h)
+        const postAge = (Date.now() / 1000 - post.created_utc) / 3600
+        if (postAge > 24) {
+          continue
+        }
+        
+        // Générer un délai aléatoire réaliste (2-6 heures après la création du post)
+        const delayHours = 2 + Math.random() * 4
+        const shouldRespond = postAge >= delayHours
+        
+        if (shouldRespond) {
+          console.log(`💬 Réponse à un post pertinent: "${post.title.substring(0, 50)}..."`)
+          const result = await respondToPost(post)
+          
+          if (result.success) {
+            console.log(`✅ Réponse postée: ${result.url}`)
+            return true // Une réponse par cycle
+          }
+        }
+      }
+      
+      // Récupérer les commentaires récents
+      const comments = await getRecentComments(subreddit, 50)
+      console.log(`💬 ${comments.length} commentaires récupérés`)
+      
+      for (const comment of comments) {
+        // Vérifier si pertinent
+        if (!isRelevantContent(comment.body)) {
+          continue
+        }
+        
+        // Vérifier si déjà répondu
+        if (await hasAlreadyReplied(comment.postId, comment.id)) {
+          continue
+        }
+        
+        // Vérifier que le commentaire n'est pas trop vieux (max 12h)
+        const commentAge = (Date.now() / 1000 - comment.created_utc) / 3600
+        if (commentAge > 12) {
+          continue
+        }
+        
+        // Générer un délai aléatoire réaliste (1-3 heures après le commentaire)
+        const delayHours = 1 + Math.random() * 2
+        const shouldRespond = commentAge >= delayHours
+        
+        if (shouldRespond) {
+          console.log(`💬 Réponse à un commentaire pertinent: "${comment.body.substring(0, 50)}..."`)
+          const result = await respondToComment(comment)
+          
+          if (result.success) {
+            console.log(`✅ Réponse postée: ${result.url}`)
+            return true // Une réponse par cycle
+          }
+        }
+      }
+    }
+    
+    return false
+  } catch (error) {
+    console.error('❌ Erreur surveillance Reddit:', error)
+    return false
+  }
+}
+
+/**
  * Fonction principale de traitement automatique
  */
 async function runAutomation() {
@@ -64,44 +178,26 @@ async function runAutomation() {
   console.log('🚀 Démarrage automatisation Reddit...')
   
   try {
-    // Récupérer les questions pertinentes
-    const questions = await getRelevantUnpostedQuestions()
-    console.log(`📋 ${questions.length} questions pertinentes trouvées`)
+    // 1. Surveiller Reddit et répondre aux questions pertinentes
+    const responded = await monitorAndRespond()
     
-    if (questions.length === 0) {
-      console.log('✅ Aucune nouvelle question à traiter')
-      isProcessing = false
-      return
-    }
-    
-    // Prendre la première question non traitée
-    const question = questions[0]
-    const subreddits = getConfiguredSubreddits()
-    
-    // Choisir un subreddit aléatoire
-    const subreddit = subreddits[Math.floor(Math.random() * subreddits.length)]
-    
-    // Vérifier le délai minimum entre posts
-    const delayMinutes = parseInt(process.env.POST_DELAY_MINUTES || '120')
-    const lastPost = await query(
-      `SELECT posted_at FROM reddit_posts 
-       ORDER BY posted_at DESC LIMIT 1`
-    ).catch(() => ({ rows: [] }))
-    
-    if (lastPost.rows.length > 0) {
-      const lastPostDate = new Date(lastPost.rows[0].posted_at)
-      const now = new Date()
-      const minutesSinceLastPost = (now.getTime() - lastPostDate.getTime()) / 1000 / 60
+    if (!responded) {
+      // 2. Si pas de réponse, faire du karma building (30% de chance)
+      if (Math.random() < 0.3) {
+        console.log('📈 Karma building...')
+        await buildKarma()
+      }
       
-      if (minutesSinceLastPost < delayMinutes) {
-        console.log(`⏳ Délai non respecté (${Math.round(minutesSinceLastPost)}/${delayMinutes} min), skip...`)
-        isProcessing = false
-        return
+      // 3. Sinon, poster depuis la FAQ (ancien système, optionnel)
+      const questions = await getRelevantUnpostedQuestions()
+      if (questions.length > 0 && Math.random() < 0.2) { // 20% de chance
+        console.log('📋 Post depuis FAQ...')
+        const question = questions[0]
+        const subreddits = getConfiguredSubreddits()
+        const subreddit = subreddits[Math.floor(Math.random() * subreddits.length)]
+        await processFAQQuestion(question, subreddit)
       }
     }
-    
-    // Traiter la question
-    await processFAQQuestion(question, subreddit)
     
     lastProcessedDate = new Date()
     console.log('✅ Automatisation terminée')
@@ -116,12 +212,12 @@ async function runAutomation() {
  * Démarre le scheduler cron
  */
 export function startScheduler() {
-  // Exécute toutes les 2 heures
-  cron.schedule('0 */2 * * *', () => {
+  // Exécute toutes les 3 heures (surveillance Reddit)
+  cron.schedule('0 */3 * * *', () => {
     runAutomation()
   })
   
-  console.log('⏰ Scheduler Reddit démarré (toutes les 2h)')
+  console.log('⏰ Scheduler Reddit démarré (toutes les 3h)')
   
   // Exécute aussi au démarrage (après 5 min pour laisser le temps à l'app de démarrer)
   setTimeout(() => {
